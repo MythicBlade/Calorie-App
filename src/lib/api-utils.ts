@@ -64,8 +64,10 @@ export async function authorizeRequest(
 
 export async function readJsonBody(
   req: Request,
-  maxBytes = 256 * 1024
+  maxBytes = 256 * 1024,
+  options?: { allowEmpty?: boolean }
 ): Promise<unknown> {
+  const allowEmpty = Boolean(options?.allowEmpty);
   const contentLength = req.headers.get("content-length");
   if (contentLength !== null) {
     const declared = Number(contentLength);
@@ -77,6 +79,7 @@ export async function readJsonBody(
   }
 
   if (!req.body) {
+    if (allowEmpty) return undefined;
     throw new BadRequestError("Request body is empty.");
   }
 
@@ -104,6 +107,7 @@ export async function readJsonBody(
   }
 
   if (total === 0) {
+    if (allowEmpty) return undefined;
     throw new BadRequestError("Request body is empty.");
   }
 
@@ -116,6 +120,7 @@ export async function readJsonBody(
 
   const text = new TextDecoder("utf-8", { fatal: false }).decode(combined);
   if (!text.trim()) {
+    if (allowEmpty) return undefined;
     throw new BadRequestError("Request body is empty.");
   }
 

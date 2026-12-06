@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   computeMacroTargets,
+  computeManualDailyTarget,
   kgToLbs,
   lbsToKg,
   normalizeWeeklyRate,
@@ -424,15 +425,13 @@ export function StrategyView() {
   const proposal = data.adaptiveState.checkinProposal;
   const compliance = data.adaptiveState.compliance;
   const previewTargets = computeMacroTargets(
-    Math.max(
-      data.settings.min_kcal_floor,
-      Math.round(
-        data.adaptiveState.estimatedTdeeKcal +
-          normalizeWeeklyRate(goalType, Number(weeklyRate) || 0) * 500
-      )
+    computeManualDailyTarget(
+      data.settings.current_tdee_kcal,
+      normalizeWeeklyRate(goalType, Number(weeklyRate) || 0),
+      data.settings.min_kcal_floor
     ),
-    Number(proteinTarget) || data.settings.protein_target_g,
-    (Number(carbRatio) || 55) / 100
+    Math.max(30, Number(proteinTarget) || data.settings.protein_target_g),
+    Math.min(0.9, Math.max(0.1, (Number(carbRatio) || 55) / 100))
   );
 
   return (

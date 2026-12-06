@@ -388,12 +388,18 @@ describe("UI: WeightChart & StrategyView", () => {
     );
 
     await screen.findByText(/weekly check-in due/i);
+    // settings.current_tdee_kcal (2450) - 500 = 1950 kcal (not adaptive estimatedTdeeKcal 2520 - 500 = 2020)
+    expect(screen.getByText(/resulting daily target:\s*1950 kcal/i)).toBeTruthy();
+
     await user.click(document.getElementById("checkin-dismiss-btn")!);
     await waitFor(() => expect(actions).toEqual(["dismiss"]));
     expect(await screen.findByText(/weekly check-in dismissed/i)).toBeTruthy();
 
     await user.selectOptions(document.getElementById("set-goal-type")!, "gain");
     expect((document.getElementById("set-weekly-rate") as HTMLInputElement).value).toBe("0.5");
+    // 2450 + (0.5 * 500) = 2700 kcal preview
+    expect(screen.getByText(/resulting daily target:\s*2700 kcal/i)).toBeTruthy();
+
     await user.click(document.getElementById("save-settings-btn")!);
     await waitFor(() => expect(savedGoals).toHaveLength(1));
     expect(savedGoals[0].goal_type).toBe("gain");

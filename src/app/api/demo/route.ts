@@ -1,10 +1,9 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
-  BadRequestError,
-  PayloadTooLargeError,
   authorizeRequest,
   handleApiError,
+  readJsonBody,
 } from "@/lib/api-utils";
 import { getLocalToday } from "@/lib/date";
 import { clearUserData, seedDemoData } from "@/lib/demo-seed";
@@ -20,18 +19,9 @@ export async function POST(req: Request) {
     if (auth instanceof NextResponse) return auth;
 
     let today = getLocalToday();
-    const rawText = await req.text();
-    if (rawText.length > 16 * 1024) {
-      throw new PayloadTooLargeError("Request body exceeds 16 KB limit.");
-    }
-    if (rawText.trim()) {
-      let parsedJson: unknown;
-      try {
-        parsedJson = JSON.parse(rawText);
-      } catch {
-        throw new BadRequestError("Invalid JSON request body.");
-      }
-      const parsed = DemoSeedBodySchema.parse(parsedJson);
+    const rawJson = await readJsonBody(req, 16 * 1024, { allowEmpty: true });
+    if (rawJson !== undefined) {
+      const parsed = DemoSeedBodySchema.parse(rawJson);
       if (parsed.today) today = parsed.today;
     }
 

@@ -312,14 +312,19 @@ describe("AI endpoints, Gemini structured output hardening, and Demo Seed lifecy
     expect(errJson.error).not.toContain("internal trace");
   });
 
-  it("handles POST/DELETE /api/demo validation, 21-day adaptive demo seeding, and full reset", async () => {
-    // Oversized body -> 413
-    const huge = await postDemo(
-      new Request("http://localhost/api/demo", {
-        method: "POST",
-        body: "x".repeat(17 * 1024),
-      })
-    );
+  it("handles POST/DELETE /api/demo validation, empty body, 21-day adaptive demo seeding with live check-in, and full reset", async () => {
+    // Oversized streaming body (without Content-Length) -> 413
+    const streamReq = new Request("http://localhost/api/demo", {
+      method: "POST",
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode("x".repeat(17 * 1024)));
+          controller.close();
+        },
+      }),
+      duplex: "half",
+    } as RequestInit);
+    const huge = await postDemo(streamReq);
     expect(huge.status).toBe(413);
 
     // Invalid JSON -> 400
@@ -330,6 +335,14 @@ describe("AI endpoints, Gemini structured output hardening, and Demo Seed lifecy
       })
     );
     expect(badJson.status).toBe(400);
+
+    // Empty body defaults cleanly to local today -> 200
+    const emptySeed = await postDemo(
+      new Request("http://localhost/api/demo", {
+        method: "POST",
+      })
+    );
+    expect(emptySeed.status).toBe(200);
 
     // Seed 21-day cycle ending 2026-07-01
     const seedRes = await postDemo(
@@ -345,7 +358,13 @@ describe("AI endpoints, Gemini structured output hardening, and Demo Seed lifecy
       await getStrategy(new Request("http://localhost/api/strategy?asOf=2026-07-01"))
     ).json();
     expect(stratJson.settings.onboarding_completed).toBe(true);
+    expect(stratJson.settings.current_tdee_kcal).toBe(2250);
+    expect(stratJson.settings.daily_kcal_target).toBe(1850);
     expect(stratJson.adaptiveState.checkinProposal.due).toBe(true);
+    expect(stratJson.adaptiveState.checkinProposal.previousTargetKcal).toBe(1850);
+    expect(stratJson.adaptiveState.checkinProposal.proposedTargetKcal).toBe(1750);
+    expect(stratJson.adaptiveState.checkinProposal.deltaKcal).toBe(-100);
+    expect(stratJson.adaptiveState.checkinProposal.wasCapped).toBe(true);
     expect(stratJson.weightLogs.length).toBe(18);
 
     // Verify fasting day was seeded on day 6 (start = 2026-06-11 -> day 6 = 2026-06-17)

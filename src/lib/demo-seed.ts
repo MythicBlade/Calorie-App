@@ -1,14 +1,10 @@
 import { addDays, getLocalToday } from "./date";
-import { computeAdaptiveState } from "./adaptive-engine";
 import { scalePer100g } from "./nutrition";
 import {
   createFoodLogs,
   createRecipe,
   ensureDbReady,
   ensureUserRow,
-  getDailyIntakeSamples,
-  getUserSettings,
-  listWeightLogs,
   recomputeAndPersistTrendsTx,
   setDayFasting,
   updateUserSettings,
@@ -69,11 +65,12 @@ export async function clearUserData(userId: string): Promise<void> {
 
 /**
  * Seeds a realistic 21-day fat-loss cycle ending on `todayYmd`:
- * - Starting expenditure estimate 2250 kcal/day vs. observed ~2400+ kcal/day expenditure
- *   on ~2050 kcal/day intake and ~1.0 lb/wk loss
+ * - Keeps initial baseline (`current_tdee_kcal: 2250`, `daily_kcal_target: 1850`)
+ *   against the seeded intake and 18 weigh-ins
  * - Includes 1 intentional fasting day (day 6) and 1 forgotten/unlogged day (day 11)
  * - Includes 18 scale weigh-ins inserted in one transaction
- * - Sets last_checkin_date 8 days ago so the Weekly Check-In banner is live immediately
+ * - Sets last_checkin_date 8 days ago so the Weekly Check-In banner proposes a
+ *   real capped adjustment (`-100 kcal/day`, 1850 -> 1750 kcal)
  */
 export async function seedDemoData(
   userId: string,
@@ -325,19 +322,4 @@ export async function seedDemoData(
       ]);
     }
   }
-
-  const [weightLogs, dailyIntake, settings] = await Promise.all([
-    listWeightLogs(userId),
-    getDailyIntakeSamples(userId),
-    getUserSettings(userId),
-  ]);
-  const state = computeAdaptiveState({
-    weightLogs,
-    dailyIntake,
-    settings,
-    asOfDate: todayYmd,
-  });
-  await updateUserSettings(userId, {
-    current_tdee_kcal: state.estimatedTdeeKcal,
-  });
 }

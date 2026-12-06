@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  checkUnlockRateLimit,
+  getClientRateLimitKey,
+  getUnlockRateLimitSizeForTests,
+  recordUnlockFailure,
   resetUnlockRateLimitForTests,
 } from "@/lib/auth";
 import { handleApiError, readJsonBody } from "@/lib/api-utils";
@@ -36,11 +40,13 @@ describe("auth, passcode security, body bounds & AI error mapping", () => {
     generateContentMock.mockReset();
     delete process.env.APP_PASSCODE;
     delete process.env.GEMINI_API_KEY;
+    delete process.env.TRUST_PROXY_HEADERS;
   });
 
   afterEach(() => {
     delete process.env.APP_PASSCODE;
     delete process.env.GEMINI_API_KEY;
+    delete process.env.TRUST_PROXY_HEADERS;
   });
 
   it("enforces APP_PASSCODE with HttpOnly HMAC cookies, malformed cookie safety, and rate limiting", async () => {
@@ -280,5 +286,89 @@ describe("auth, passcode security, body bounds & AI error mapping", () => {
     );
     expect(okRecipe.status).toBe(200);
     expect((await okRecipe.json()).suggested_name).toBe("Turkey Chili");
+  });
+
+  it("ignores spoofed proxy headers by default, uses rightmost hop + global cap when TRUST_PROXY_HEADERS=true, and bounds rate-limit memory", async () => {
+    process.env.APP_PASSCODE = "super-secret-pass";
+
+    // 1) Without TRUST_PROXY_HEADERS, rotating X-Forwarded-For / X-Real-IP headers share "local" bucket and never expand Map
+    for (let i = 0; i < 10; i++) {
+      const r = await postUnlock(
+        new Request("http://localhost/api/auth/unlock", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-forwarded-for": `203.0.113.${i}`,
+            "x-real-ip": `198.51.100.${i}`,
+          },
+          body: JSON.stringify({ passcode: "wrong" }),
+        })
+      );
+      expect(r.status).toBe(401);
+    }
+    expect(getUnlockRateLimitSizeForTests()).toBe(1);
+
+    const blockedSpoof = await postUnlock(
+      new Request("http://localhost/api/auth/unlock", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": "203.0.113.250",
+        },
+        body: JSON.stringify({ passcode: "super-secret-pass" }),
+      })
+    );
+    expect(blockedSpoof.status).toBe(429);
+
+    // 2) With TRUST_PROXY_HEADERS=true, extracts rightmost proxy-appended IP and enforces global 30-attempt ceiling
+    resetUnlockRateLimitForTests();
+    process.env.TRUST_PROXY_HEADERS = "true";
+
+    expect(
+      getClientRateLimitKey(
+        new Request("http://localhost/api/auth/unlock", {
+          headers: { "x-forwarded-for": "1.2.3.4, 198.51.100.42" },
+        })
+      )
+    ).toBe("198.51.100.42");
+
+    for (let i = 0; i < 30; i++) {
+      const r = await postUnlock(
+        new Request("http://localhost/api/auth/unlock", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-forwarded-for": `1.1.1.1, 198.51.100.${i}`,
+          },
+          body: JSON.stringify({ passcode: "wrong" }),
+        })
+      );
+      expect(r.status).toBe(401);
+    }
+
+    const globallyBlocked = await postUnlock(
+      new Request("http://localhost/api/auth/unlock", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "x-forwarded-for": "198.51.100.254",
+        },
+        body: JSON.stringify({ passcode: "super-secret-pass" }),
+      })
+    );
+    expect(globallyBlocked.status).toBe(429);
+
+    // 3) Map cardinality is strictly bounded at <= 1000 entries and sweeps expired timestamps
+    resetUnlockRateLimitForTests();
+    const baseNow = 1_000_000_000_000;
+    for (let i = 0; i < 1200; i++) {
+      recordUnlockFailure(`ip-${i}`, baseNow + i);
+    }
+    expect(getUnlockRateLimitSizeForTests()).toBeLessThanOrEqual(1000);
+
+    // Expired entries are purged automatically once window passes
+    const afterWindow = baseNow + 16 * 60 * 1000;
+    expect(checkUnlockRateLimit("fresh-ip", afterWindow).allowed).toBe(true);
+    expect(getUnlockRateLimitSizeForTests()).toBe(0);
   });
 });
